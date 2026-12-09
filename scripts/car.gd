@@ -7,6 +7,7 @@ extends Node3D
 signal lap_completed(lap: int)
 signal bumped
 signal landed
+signal streak_lost(level: float)
 
 ## Per driver mode. All numbers are the tuning knobs for "drive feel".
 ##
@@ -18,16 +19,20 @@ const MODES := {
 		"top_speed": 13.0,       # m/s (~47 km/h)
 		"corner_grip": 3.5,      # m/s² sideways the auto-brake allows in bends
 		"wheel_lock_deg": 12.0,  # front-wheel angle at full steering (90° on the wheel)
-		"auto_steer": 1.0,       # 1 = car follows bends by itself, 0 = you steer every bend
-		"straighten": 0.8,       # per second: car lines up with the road when the wheel is centred
+		"auto_steer": 0.0,       # 1 = car follows bends by itself, 0 = you steer every bend
+		"straighten": 0.0,       # per second: car lines up with the road when the wheel is centred
+		"streak_rate": 0.008,    # speed-up per second while you stay on the road (+0.8%/s)
+		"streak_max": 1.5,       # up to 1.5x speed
 		"wall": 2.0,             # soft wall distance beyond the kerb
 	},
 	"big": {
 		"top_speed": 21.0,       # ~75 km/h
 		"corner_grip": 5.0,
 		"wheel_lock_deg": 12.0,  # (180° on the wheel)
-		"auto_steer": 0.4,
-		"straighten": 0.2,
+		"auto_steer": 0.0,
+		"straighten": 0.0,
+		"streak_rate": 0.012,
+		"streak_max": 1.8,
 		"wall": 4.0,
 	},
 }
@@ -48,6 +53,7 @@ var heading := 0.0       ## Car's angle relative to the road, radians, + = point
 var target_speed := 0.0
 var braking := false
 var lap := 1
+var streak := 1.0        ## Speed multiplier that grows while you stay off the grass
 var pickups: Pickups
 var air := 0.0           ## Height above the road (jumps)
 var vy := 0.0            ## Vertical speed while jumping
@@ -77,7 +83,7 @@ func launch(up_speed: float) -> void:
 
 
 func on_grass() -> bool:
-	return absf(x) > Track.ROAD_HALF
+	return absf(x) > Track.ROAD_HALF + Track.KERB
 
 
 func _physics_process(dt: float) -> void:
@@ -91,8 +97,16 @@ func _physics_process(dt: float) -> void:
 	var sharpest := 0.0
 	for ahead in range(8, 70, 4):
 		sharpest = maxf(sharpest, absf(track.turn_rate(s + ahead)))
-	var corner_speed := sqrt(float(p.corner_grip) / maxf(sharpest, 0.0001))
-	target_speed = minf(float(p.top_speed), corner_speed)
+	# --- Speed streak: slowly faster the longer you stay on the road; grass resets it.
+	if on_grass():
+		if streak > 1.05:
+			streak_lost.emit(streak)
+		streak = 1.0
+	elif air <= ground_y + 0.1:
+		streak = minf(streak + float(p.streak_rate) * dt, float(p.streak_max))
+
+	var corner_speed := sqrt(float(p.corner_grip) * streak / maxf(sharpest, 0.0001))
+	target_speed = minf(float(p.top_speed) * streak, corner_speed)
 	if on_grass():
 		target_speed *= GRASS_SLOWDOWN
 	if boost_time > 0.0:

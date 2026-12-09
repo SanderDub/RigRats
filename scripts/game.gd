@@ -13,6 +13,7 @@ var _lap_label: Label
 var _debug_label: Label
 var _star_label: Label
 var _banner: Label
+var _streak_bar: Control
 var _sparkle_mesh: QuadMesh
 var _engine: AudioStreamPlayer
 var _engine_pb: AudioStreamGeneratorPlayback
@@ -36,6 +37,7 @@ func _ready() -> void:
 	car.lap_completed.connect(_on_lap)
 	car.bumped.connect(_on_bump)
 	car.landed.connect(_on_land)
+	car.streak_lost.connect(_on_streak_lost)
 
 	pickups = Pickups.new()
 	add_child(pickups)
@@ -63,6 +65,7 @@ func _process(dt: float) -> void:
 	_bump_cooldown -= dt
 	_lap_label.text = "Lap %d" % car.lap
 	_star_label.text = str(pickups.stars_total)
+	_streak_bar.queue_redraw()
 	cam.fov = lerpf(cam.fov, 84.0 if car.boost_time > 0.0 else 70.0, 1.0 - exp(-dt * 4.0))
 	if _debug_label.visible:
 		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
@@ -196,6 +199,25 @@ func _build_hud() -> void:
 	_banner.modulate.a = 0.0
 	layer.add_child(_banner)
 
+	# Speed streak bar, bottom centre: fills while you stay on the road.
+	_streak_bar = Control.new()
+	_streak_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_streak_bar.offset_left = -260
+	_streak_bar.offset_right = 260
+	_streak_bar.offset_top = -70
+	_streak_bar.offset_bottom = -40
+	_streak_bar.draw.connect(func() -> void:
+		var w := _streak_bar.size.x
+		var h := _streak_bar.size.y
+		var cap: float = float(car.params().streak_max)
+		var k := clampf((car.streak - 1.0) / maxf(cap - 1.0, 0.01), 0.0, 1.0)
+		_streak_bar.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35))
+		var col := Color("#ffd93b").lerp(Color("#ff3a1a"), k)
+		_streak_bar.draw_rect(Rect2(3, 3, (w - 6) * k, h - 6), col)
+		var f := ThemeDB.fallback_font
+		_streak_bar.draw_string(f, Vector2(10, h - 8), "SPEED x%.1f" % car.streak, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE))
+	layer.add_child(_streak_bar)
+
 	var hint := Label.new()
 	hint.text = "F1 wheel setup · 1/2 Little/Big driver · F3 tuning · R reset · Esc quit"
 	hint.add_theme_font_size_override("font_size", 16)
@@ -248,6 +270,12 @@ func _on_boost() -> void:
 
 func _on_ramp() -> void:
 	_push_tone(300.0, 0.35, 0.15, false, 0.0, 500.0)
+
+
+func _on_streak_lost(level: float) -> void:
+	_push_tone(500.0, 0.45, 0.12, false, 0.0, -320.0)
+	if level > 1.2:
+		_show_banner("Oops!")
 
 
 func _on_land() -> void:

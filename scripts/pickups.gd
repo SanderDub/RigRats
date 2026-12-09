@@ -40,12 +40,12 @@ func build(t: Track) -> void:
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
-	var ramps := _find_straights(2)
-	var boosts := _find_straights(5, 120.0)
+	var ramps := _find_straights(5, 120.0, 40, 0.01)
+	var boosts := _find_straights(10, 90.0, 30, 0.012)
 	for rs: float in ramps:
 		_add_ramp(rs, rng.randf_range(-2.0, 2.0))
 	for bs: float in boosts:
-		if _near(bs, ramps, 40.0):
+		if _near(bs, ramps, 30.0):
 			continue
 		_add_pad(bs, rng.randf_range(-2.5, 2.5))
 
@@ -124,14 +124,14 @@ func _near(s: float, list: Array[float], dist: float) -> bool:
 	return false
 
 
-## Up to `count` spots where the road is straight for the next 60 m.
-func _find_straights(count: int, min_gap := 200.0) -> Array[float]:
+## Up to `count` spots where the road is straight for the next `run` metres.
+func _find_straights(count: int, min_gap := 200.0, run := 60, max_turn := 0.006) -> Array[float]:
 	var found: Array[float] = []
 	var s := 30.0
 	while s < track.length - 80.0 and found.size() < count:
 		var straight := true
-		for d in range(0, 60, 5):
-			if absf(track.turn_rate(s + d)) > 0.006:
+		for d in range(0, run, 5):
+			if absf(track.turn_rate(s + d)) > max_turn:
 				straight = false
 				break
 		if straight and not _near(s, found, min_gap):
