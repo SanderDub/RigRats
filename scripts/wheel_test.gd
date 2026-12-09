@@ -82,6 +82,11 @@ func _build_panel() -> void:
 	panel.add_child(box)
 
 	box.add_child(_label("Wheel setup", 30, INK))
+	var drive := Button.new()
+	drive.text = "Drive!  (F1 comes back here)"
+	drive.add_theme_font_size_override("font_size", 22)
+	drive.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/game.tscn"))
+	box.add_child(drive)
 	box.add_child(_label("For grown-ups. Settings save automatically.", 16, QUIET))
 
 	box.add_child(_label("Device", 18, QUIET))
