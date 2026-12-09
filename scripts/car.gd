@@ -54,6 +54,7 @@ var target_speed := 0.0
 var braking := false
 var lap := 1
 var streak := 1.0        ## Speed multiplier that grows while you stay off the grass
+var recovering := 0.0    ## Seconds left gliding back to the middle (0 = driving normally)
 var pickups: Pickups
 var air := 0.0           ## Height above the road (jumps)
 var vy := 0.0            ## Vertical speed while jumping
@@ -76,6 +77,13 @@ func _ready() -> void:
 
 func params() -> Dictionary:
 	return MODES.get(WheelInput.mode, MODES["little"])
+
+
+## Put the car back in the middle of the road (and the wheel back to centre).
+func start_recover() -> void:
+	if recovering <= 0.0:
+		recovering = 2.5
+		WheelInput.recentering = true
 
 
 func launch(up_speed: float) -> void:
@@ -130,32 +138,43 @@ func _physics_process(dt: float) -> void:
 		air = ground_y
 		vy = 0.0
 
-	# --- Steering: a simple bicycle model relative to the road.
-	var steer_angle := WheelInput.steer * deg_to_rad(float(p.wheel_lock_deg))
-	var turn := speed * tan(steer_angle) / WHEELBASE          # rad/s, + = turning right
-	if air > ground_y + 0.3:
-		turn *= 0.3   # less grip in the air
-	# The road bending left makes the car point right relative to it, unless auto-steer follows the bend.
-	turn += speed * track.turn_rate(s) * (1.0 - float(p.auto_steer))
-	heading += turn * dt
-	# Gentle help: with the wheel near centre, the car lines up with the road.
-	heading -= heading * float(p.straighten) * (1.0 - absf(WheelInput.steer)) * dt
-	heading = clampf(heading, -MAX_HEADING, MAX_HEADING)
+	if recovering > 0.0:
+		# --- Out of bounds: glide back to the middle, pointing down the road.
+		# Steering is ignored until the wheel is back near centre (force feedback returns it).
+		recovering -= dt
+		x = lerpf(x, 0.0, 1.0 - exp(-dt * 3.0))
+		heading = lerpf(heading, 0.0, 1.0 - exp(-dt * 6.0))
+		var settled := absf(x) < 0.3 and absf(WheelInput.wheel_angle_deg) < 5.0
+		if settled or recovering <= 0.0:
+			recovering = 0.0
+		WheelInput.recentering = recovering > 0.0
+	else:
+		# --- Steering: a simple bicycle model relative to the road.
+		var steer_angle := WheelInput.steer * deg_to_rad(float(p.wheel_lock_deg))
+		var turn := speed * tan(steer_angle) / WHEELBASE          # rad/s, + = turning right
+		if air > ground_y + 0.3:
+			turn *= 0.3   # less grip in the air
+		# The road bending left makes the car point right relative to it, unless auto-steer follows the bend.
+		turn += speed * track.turn_rate(s) * (1.0 - float(p.auto_steer))
+		heading += turn * dt
+		# Gentle help: with the wheel near centre, the car lines up with the road.
+		heading -= heading * float(p.straighten) * (1.0 - absf(WheelInput.steer)) * dt
+		heading = clampf(heading, -MAX_HEADING, MAX_HEADING)
+		x += speed * sin(heading) * dt
 
 	lat_vel = speed * sin(heading)
-	x += lat_vel * dt
 	s += speed * cos(heading) * dt
 	if s >= track.length:
 		s -= track.length
 		lap += 1
 		lap_completed.emit(lap)
 
+	# Out of bounds: hit the soft wall, then glide back to the middle.
 	var limit := Track.ROAD_HALF + Track.KERB + float(p.wall)
 	if absf(x) > limit:
 		x = signf(x) * limit
-		if signf(heading) == signf(x):
-			heading = -heading * 0.3   # bounce off the soft wall
 		bumped.emit()
+		start_recover()
 
 	_place(dt)
 

@@ -31,7 +31,7 @@ var deadzone_deg := 1.0             ## Ignore tiny movements around centre
 var mode := "little"                ## "little" or "big"
 var custom_mappings: Array = []
 var ffb_enabled := true             ## Centering spring + soft lock (needs the force feedback add-on)
-var ffb_strength := 0.6             ## 0..1 of the per-mode safety cap
+var ffb_strength := 0.8             ## 0..1 of the per-mode safety cap
 var ffb_invert := false             ## Flip if the spring pushes the wrong way     ## SDL mapping strings we added for devices Godot couldn't read
 
 # --- Live state (read these from gameplay) ----------------------------------
@@ -40,6 +40,7 @@ var wheel_angle_deg := 0.0          ## Physical wheel angle from centre, + = rig
 var steer := 0.0                    ## Final steering value, -1 (full left) .. 1 (full right)
 var using_keyboard := false
 var ffb: WheelFFB                   ## Force feedback driver (child node)
+var recentering := false            ## Set by the car while it glides back to the middle
 
 var _key_steer := 0.0
 var _prev_buttons: Dictionary = {}

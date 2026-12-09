@@ -10,16 +10,18 @@ extends Node
 ## - As soon as they stop turning further, the spring comes back and returns
 ##   the wheel to the middle.
 ## - Past full steering (90° Little / 180° Big) a firmer soft lock pushes back.
+## - When the car is put back in the middle, the wheel is returned to centre.
 ## Every force is capped, and the cap is low on purpose: kids' wrists.
 
 ## Hard cap per mode, as a fraction of the wheel's maximum torque.
 ## On an 8 Nm base: Little 0.2 = 1.6 Nm, Big 0.3 = 2.4 Nm (before the strength slider).
 const MAX_FORCE := {"little": 0.2, "big": 0.3}
-const SPRING := 0.6            ## Spring strength at full steering, before the cap
+const MIN_SPRING := 0.5        ## Spring force just off-centre, as a fraction of the cap (beats wheel friction)
 const SPRING_WHILE_TURNING := 0.25  ## Fraction of the spring left while turning outward
 const TURNING_SPEED := 20.0    ## deg/s outward that counts as "still turning"
+const DEADBAND_DEG := 1.5      ## No spring this close to centre (stops buzzing)
 const LOCK_RAMP_DEG := 8.0     ## Soft lock builds to full over this many degrees
-const DAMPING := 0.0012        ## Calms the return so the wheel doesn't overshoot
+const DAMPING := 0.0004        ## Per deg/s: calms the return so the wheel doesn't overshoot
 
 var available := false         ## Add-on installed
 var opened := false            ## Wheel opened for force feedback
@@ -85,24 +87,33 @@ func _physics_process(dt: float) -> void:
 		_send(0.0)
 		return
 
+	var cap: float = float(MAX_FORCE.get(WheelInput.mode, 0.2)) * WheelInput.ffb_strength
 	var range_deg := WheelInput.mode_range_deg()
 	var abs_a := absf(a)
-	# Turning further out = angle growing away from centre.
+	var off_centre := smoothstep(DEADBAND_DEG, DEADBAND_DEG + 3.0, abs_a)
+
+	# Car is being put back in the middle: firmly return the wheel to centre too.
+	if WheelInput.recentering:
+		_ease = 0.0
+		var r := -signf(a) * cap * minf(abs_a / 10.0, 1.0) * off_centre - _vel * DAMPING
+		_send(clampf(r, -cap, cap))
+		return
+
+	# Turning further out = angle growing away from centre. Ease off while that happens.
 	var outward := signf(a) * _vel
 	var turning_out := outward > TURNING_SPEED and abs_a > 2.0
 	_ease = move_toward(_ease, 1.0 if turning_out else 0.0, dt * (12.0 if turning_out else 6.0))
 
-	var spring := SPRING * lerpf(1.0, SPRING_WHILE_TURNING, _ease)
-	var f := -clampf(a / range_deg, -1.0, 1.0) * spring
-	f -= _vel * DAMPING
-	var cap: float = float(MAX_FORCE.get(WheelInput.mode, 0.2)) * WheelInput.ffb_strength
+	var n := clampf(abs_a / range_deg, 0.0, 1.0)
+	var mag := lerpf(MIN_SPRING, 1.0, n) * off_centre * lerpf(1.0, SPRING_WHILE_TURNING, _ease)
+	var f := -signf(a) * mag * cap - _vel * DAMPING
 	var over := abs_a - range_deg
 	if over > 0.0:
 		# Soft lock: firm push back toward full steering, up to 1.5x the cap.
-		f -= signf(a) * minf(over / LOCK_RAMP_DEG, 1.0) * 1.5
-		_send(clampf(f * cap, -cap * 1.5, cap * 1.5))
+		f -= signf(a) * minf(over / LOCK_RAMP_DEG, 1.0) * cap * 0.5
+		_send(clampf(f, -cap * 1.5, cap * 1.5))
 		return
-	_send(clampf(f * cap, -cap, cap))
+	_send(clampf(f, -cap, cap))
 
 
 func _send(f: float) -> void:
@@ -122,10 +133,11 @@ func stop() -> void:
 # Never leave torque on the motor when the game isn't in front.
 func _notification(what: int) -> void:
 	match what:
-		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED:
+		# Not on focus loss: when the game runs inside the editor, focus is unreliable.
+		NOTIFICATION_APPLICATION_PAUSED:
 			_paused = true
 			stop()
-		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
+		NOTIFICATION_APPLICATION_RESUMED:
 			_paused = false
 		NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_PREDELETE:
 			stop()

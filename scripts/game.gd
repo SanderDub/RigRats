@@ -68,9 +68,9 @@ func _process(dt: float) -> void:
 	_streak_bar.queue_redraw()
 	cam.fov = lerpf(cam.fov, 84.0 if car.boost_time > 0.0 else 70.0, 1.0 - exp(-dt * 4.0))
 	if _debug_label.visible:
-		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
+		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°  ffb %+.2f%s\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
 			WheelInput.mode, car.speed, car.target_speed, "BRAKE" if car.braking else "",
-			WheelInput.steer, car.x, rad_to_deg(car.heading), track.turn_rate(car.s + 20.0), car.s, track.length]
+			WheelInput.steer, car.x, rad_to_deg(car.heading), WheelInput.ffb.force, "  RECENTER" if WheelInput.recentering else "", track.turn_rate(car.s + 20.0), car.s, track.length]
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -86,8 +86,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F3:
 			_debug_label.visible = not _debug_label.visible
 		KEY_R:
-			car.x = 0.0
-			car.heading = 0.0
+			car.start_recover()
 		KEY_ESCAPE:
 			get_tree().quit()
 
@@ -382,3 +381,7 @@ func _push_tone(freq: float, dur: float, vol: float, square: bool, freq2 := 0.0,
 func _beep_seq(freqs: Array) -> void:
 	for f in freqs:
 		_push_tone(float(f), 0.12, 0.15, false)
+
+
+func _exit_tree() -> void:
+	WheelInput.recentering = false
