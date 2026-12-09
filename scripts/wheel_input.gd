@@ -29,6 +29,7 @@ var invert := false
 var wheel_rotation_deg := 900.0     ## Lock-to-lock rotation set in the wheel's own software (FanaLab)
 var deadzone_deg := 1.0             ## Ignore tiny movements around centre
 var mode := "little"                ## "little" or "big"
+var custom_mappings: Array = []     ## SDL mapping strings we added for devices Godot couldn't read
 
 # --- Live state (read these from gameplay) ----------------------------------
 var active_device := -1             ## Godot joypad id in use, -1 = none (keyboard only)
@@ -51,6 +52,8 @@ signal axis_detected(axis: int, ok: bool)
 
 func _ready() -> void:
 	load_settings()
+	for m in custom_mappings:
+		Input.add_joy_mapping(str(m), true)
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	_pick_device()
 
@@ -157,6 +160,7 @@ func load_settings() -> void:
 	wheel_rotation_deg = cfg.get_value("wheel", "rotation_deg", wheel_rotation_deg)
 	deadzone_deg = cfg.get_value("wheel", "deadzone_deg", deadzone_deg)
 	mode = cfg.get_value("game", "mode", mode)
+	custom_mappings = cfg.get_value("wheel", "custom_mappings", custom_mappings)
 
 
 func save_settings() -> void:
@@ -167,6 +171,7 @@ func save_settings() -> void:
 	cfg.set_value("wheel", "rotation_deg", wheel_rotation_deg)
 	cfg.set_value("wheel", "deadzone_deg", deadzone_deg)
 	cfg.set_value("game", "mode", mode)
+	cfg.set_value("wheel", "custom_mappings", custom_mappings)
 	cfg.save(SETTINGS_PATH)
 
 
@@ -283,3 +288,31 @@ func _track_activity(delta: float) -> void:
 			_prev_axes[k] = v
 		var level: float = maxf(float(activity.get(id, 0.0)) - delta * 2.0, 0.0)
 		activity[id] = minf(level + moved * 20.0, 1.0)
+
+
+## Diagnostic text for one device: GUID, whether Godot has a mapping for it, extra info.
+func device_debug(id: int) -> String:
+	return "guid %s · %s · %s" % [Input.get_joy_guid(id), "mapped" if Input.is_joy_known(id) else "no mapping", str(Input.get_joy_info(id))]
+
+
+## Fix attempt: give the device a plain mapping where raw axis 0 (steering on
+## almost every wheel) becomes the left stick X, then reload so it takes effect.
+func apply_generic_mapping(id: int) -> String:
+	if id < 0:
+		return ""
+	var guid := Input.get_joy_guid(id)
+	var m := "%s,%s,a:b0,b:b1,x:b2,y:b3,back:b6,start:b7,leftshoulder:b4,rightshoulder:b5,leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:a4,righttrigger:a5,platform:Windows" % [guid, Input.get_joy_name(id).replace(",", " ")]
+	custom_mappings = custom_mappings.filter(func(x): return not str(x).begins_with(guid + ","))
+	custom_mappings.append(m)
+	Input.add_joy_mapping(m, true)
+	save_settings()
+	settings_changed.emit()
+	return m
+
+
+func clear_custom_mappings() -> void:
+	for m in custom_mappings:
+		Input.remove_joy_mapping(str(m).get_slice(",", 0))
+	custom_mappings.clear()
+	save_settings()
+	settings_changed.emit()

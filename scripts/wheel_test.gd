@@ -27,6 +27,7 @@ var _status: Label
 var _honk_flash := 0.0
 var _honk_player: AudioStreamPlayer
 var _font: Font
+var _events: Array[String] = []   ## Last raw joypad events Godot received
 
 
 func _ready() -> void:
@@ -37,6 +38,26 @@ func _ready() -> void:
 	WheelInput.axis_detected.connect(_on_axis_detected)
 	WheelInput.settings_changed.connect(_sync_panel)
 	_sync_panel()
+
+
+## Log every joypad event Godot delivers, whatever the device or mapping.
+func _input(event: InputEvent) -> void:
+	var line := ""
+	if event is InputEventJoypadMotion:
+		var mo := event as InputEventJoypadMotion
+		if absf(mo.axis_value) < 0.02:
+			return
+		line = "%s · axis %d · %+.2f" % [WheelInput.device_label(mo.device), mo.axis, mo.axis_value]
+	elif event is InputEventJoypadButton:
+		var bt := event as InputEventJoypadButton
+		line = "%s · button %d %s" % [WheelInput.device_label(bt.device), bt.button_index, "down" if bt.pressed else "up"]
+	else:
+		return
+	if _events.is_empty() or _events[0] != line:
+		_events.push_front(line)
+		if _events.size() > 8:
+			_events.resize(8)
+		print("[joy] ", line)
 
 
 func _process(delta: float) -> void:
@@ -105,6 +126,20 @@ func _build_panel() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(PANEL_W - 48, 0)
 	box.add_child(_status)
+
+	var map_btn := Button.new()
+	map_btn.text = "Try fix: generic mapping for this device"
+	map_btn.pressed.connect(func() -> void:
+		var m := WheelInput.apply_generic_mapping(WheelInput.active_device)
+		_status.text = "Mapping added. Turn the wheel and watch the event log." if m != "" else "Pick a device first.")
+	box.add_child(map_btn)
+
+	var clear_btn := Button.new()
+	clear_btn.text = "Undo mapping fixes"
+	clear_btn.pressed.connect(func() -> void:
+		WheelInput.clear_custom_mappings()
+		_status.text = "Mapping fixes removed. Restart the game (F5).")
+	box.add_child(clear_btn)
 
 	var help := _label("Keyboard: ← → steer, Space honks.\nAny wheel button honks.", 16, QUIET)
 	box.add_child(help)
@@ -204,8 +239,19 @@ func _draw() -> void:
 		var py := 66.0 + row * 24.0
 		draw_circle(Vector2(lx + 8, py - 5), 7, Color(GREEN, 0.2 + 0.8 * lvl))
 		var c_txt := ACCENT if id == WheelInput.active_device else INK
-		_text(Vector2(lx + 24, py), str(d["label"]) + ("  ← in use" if id == WheelInput.active_device else ""), 16, c_txt)
+		var known := "mapped" if Input.is_joy_known(id) else "raw"
+		_text(Vector2(lx + 24, py), "%s  [%s]%s" % [d["label"], known, "  ← in use" if id == WheelInput.active_device else ""], 16, c_txt)
 		row += 1
+
+	# Raw event log: what Godot actually receives
+	var ey := 90.0 + row * 24.0
+	_text(Vector2(lx, ey), "Event log (turn the wheel, press buttons)", 16, QUIET)
+	if _events.is_empty():
+		_text(Vector2(lx, ey + 24), "Nothing received yet", 16, RED)
+	for i in _events.size():
+		_text(Vector2(lx, ey + 24 + i * 22), _events[i], 15, INK)
+	if WheelInput.active_device >= 0:
+		_text(Vector2(left, 126), WheelInput.device_debug(WheelInput.active_device), 13, QUIET)
 
 	# The wheel, drawn at its real angle
 	var c := Vector2(left + w * 0.5, 330)
