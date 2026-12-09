@@ -8,24 +8,30 @@ signal lap_completed(lap: int)
 signal bumped
 
 ## Per driver mode. All numbers are the tuning knobs for "drive feel".
+##
+## Steering works like a real car: the wheel angle sets the front-wheel angle
+## (full wheel lock = `wheel_lock_deg` at the tyres), the car turns while the
+## wheel is turned, and drives straight when it is centred.
 const MODES := {
 	"little": {
-		"top_speed": 13.0,     # m/s (~47 km/h)
-		"corner_grip": 3.5,    # m/s² sideways the auto-brake allows in bends
-		"steer_speed": 5.0,    # m/s sideways at full steering
-		"centre_pull": 1.4,    # how hard the road pulls back to the middle
-		"drift": 0.0,          # how much bends push the car outward
-		"wall": 2.0,           # soft wall distance beyond the kerb
+		"top_speed": 13.0,       # m/s (~47 km/h)
+		"corner_grip": 3.5,      # m/s² sideways the auto-brake allows in bends
+		"wheel_lock_deg": 12.0,  # front-wheel angle at full steering (90° on the wheel)
+		"auto_steer": 1.0,       # 1 = car follows bends by itself, 0 = you steer every bend
+		"straighten": 0.8,       # per second: car lines up with the road when the wheel is centred
+		"wall": 2.0,             # soft wall distance beyond the kerb
 	},
 	"big": {
-		"top_speed": 21.0,     # ~75 km/h
+		"top_speed": 21.0,       # ~75 km/h
 		"corner_grip": 5.0,
-		"steer_speed": 7.0,
-		"centre_pull": 0.35,
-		"drift": 0.22,
+		"wheel_lock_deg": 12.0,  # (180° on the wheel)
+		"auto_steer": 0.4,
+		"straighten": 0.2,
 		"wall": 4.0,
 	},
 }
+const WHEELBASE := 2.6
+const MAX_HEADING := 1.0472   ## 60°, so the car can never face backwards
 const ACCEL := 4.0
 const BRAKE := 8.0
 const GRASS_SLOWDOWN := 0.6
@@ -34,7 +40,8 @@ var track: Track
 var s := 0.0
 var x := 0.0
 var speed := 0.0
-var lat_vel := 0.0
+var lat_vel := 0.0       ## Sideways speed relative to the road (for the tuning overlay)
+var heading := 0.0       ## Car's angle relative to the road, radians, + = pointing right
 var target_speed := 0.0
 var braking := false
 var lap := 1
@@ -74,24 +81,29 @@ func _physics_process(dt: float) -> void:
 	braking = speed > target_speed + 0.5
 	speed = move_toward(speed, target_speed, (BRAKE if braking else ACCEL) * dt)
 
-	s += speed * dt
+	# --- Steering: a simple bicycle model relative to the road.
+	var steer_angle := WheelInput.steer * deg_to_rad(float(p.wheel_lock_deg))
+	var turn := speed * tan(steer_angle) / WHEELBASE          # rad/s, + = turning right
+	# The road bending left makes the car point right relative to it, unless auto-steer follows the bend.
+	turn += speed * track.turn_rate(s) * (1.0 - float(p.auto_steer))
+	heading += turn * dt
+	# Gentle help: with the wheel near centre, the car lines up with the road.
+	heading -= heading * float(p.straighten) * (1.0 - absf(WheelInput.steer)) * dt
+	heading = clampf(heading, -MAX_HEADING, MAX_HEADING)
+
+	lat_vel = speed * sin(heading)
+	x += lat_vel * dt
+	s += speed * cos(heading) * dt
 	if s >= track.length:
 		s -= track.length
 		lap += 1
 		lap_completed.emit(lap)
 
-	# --- Steering: sideways movement, softened by assists.
-	var grip := clampf(speed / 10.0, 0.3, 1.2)
-	var want := WheelInput.steer * float(p.steer_speed) * grip
-	want -= x * float(p.centre_pull)
-	want += track.turn_rate(s) * speed * speed * float(p.drift)   # bends push outward
-	lat_vel = lerpf(lat_vel, want, minf(1.0, dt * 6.0))
-	x += lat_vel * dt
-
 	var limit := Track.ROAD_HALF + Track.KERB + float(p.wall)
 	if absf(x) > limit:
 		x = signf(x) * limit
-		lat_vel = -lat_vel * 0.3
+		if signf(heading) == signf(x):
+			heading = -heading * 0.3   # bounce off the soft wall
 		bumped.emit()
 
 	_place(dt)
@@ -99,14 +111,13 @@ func _physics_process(dt: float) -> void:
 
 func _place(dt: float) -> void:
 	var f := track.frame(s)
-	# Nose points where the car is heading: forward plus its sideways motion.
-	var yaw := -atan2(lat_vel, maxf(speed, 2.0))
+	var yaw := -heading
 	global_transform = Transform3D(f.basis * Basis(Vector3.UP, yaw), f.origin + f.basis.x * x)
-	_body.rotation.z = lerpf(_body.rotation.z, clampf(lat_vel * 0.03, -0.12, 0.12), dt * 5.0)
+	_body.rotation.z = lerpf(_body.rotation.z, clampf(-WheelInput.steer * speed * 0.006, -0.08, 0.08), dt * 5.0)
 	for w in _wheels:
 		w.rotation.x -= speed * dt / 0.38
 	for fp in _front_pivots:
-		fp.rotation.y = -WheelInput.steer * 0.45
+		fp.rotation.y = -WheelInput.steer * deg_to_rad(float(params().wheel_lock_deg))
 	_brake_mat.emission_energy_multiplier = 3.0 if braking else 0.2
 
 

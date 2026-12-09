@@ -50,9 +50,9 @@ func _process(dt: float) -> void:
 	_bump_cooldown -= dt
 	_lap_label.text = "Lap %d" % car.lap
 	if _debug_label.visible:
-		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  lat %+.2f\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
+		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
 			WheelInput.mode, car.speed, car.target_speed, "BRAKE" if car.braking else "",
-			WheelInput.steer, car.x, car.lat_vel, track.turn_rate(car.s + 20.0), car.s, track.length]
+			WheelInput.steer, car.x, rad_to_deg(car.heading), track.turn_rate(car.s + 20.0), car.s, track.length]
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -69,7 +69,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_debug_label.visible = not _debug_label.visible
 		KEY_R:
 			car.x = 0.0
-			car.lat_vel = 0.0
+			car.heading = 0.0
 		KEY_ESCAPE:
 			get_tree().quit()
 
