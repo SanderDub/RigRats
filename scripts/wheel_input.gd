@@ -23,7 +23,7 @@ const MODE_RANGE_DEG := {"little": 90.0, "big": 180.0}
 const WHEEL_HINTS := ["fanatec", "csl", "wheel", "moza", "simucube", "thrustmaster", "logitech g", "podium", "clubsport"]
 
 # --- Saved settings ---------------------------------------------------------
-var preferred_device_name := ""     ## "" = pick automatically
+var device_key := ""                ## "Name#n" (nth device with that name), "" = pick automatically
 var steer_axis := 0                 ## Raw axis index used for steering
 var invert := false
 var wheel_rotation_deg := 900.0     ## Lock-to-lock rotation set in the wheel's own software (FanaLab)
@@ -38,11 +38,13 @@ var using_keyboard := false
 
 var _key_steer := 0.0
 var _prev_buttons: Dictionary = {}
+## Recent movement per joypad id (axes moving or buttons changing), for the setup screen.
+var activity: Dictionary = {}
+var _prev_axes: Dictionary = {}
 
 # Axis auto-detect: player turns the wheel, we pick the axis that moved most.
 var _detecting := false
-var _detect_baseline: Array[float] = []
-var _detect_peak: Array[float] = []
+var _detect_baseline: Dictionary = {}   # "id:axis" -> value when detection started
 var _detect_time := 0.0
 signal axis_detected(axis: int, ok: bool)
 
@@ -54,6 +56,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_track_activity(delta)
 	_read_wheel()
 	_read_keyboard(delta)
 	_update_axis_detect(delta)
@@ -70,17 +73,40 @@ func device_name() -> String:
 	return Input.get_joy_name(active_device) if active_device >= 0 else ""
 
 
+## Every joypad with a stable key. Two devices can share a name
+## (a Fanatec base shows up twice), so the key adds which one it is.
 func connected_devices() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	for id in Input.get_connected_joypads():
-		out.append({"id": id, "name": Input.get_joy_name(id)})
+	var seen: Dictionary = {}
+	var pads := Input.get_connected_joypads()
+	pads.sort()
+	for id in pads:
+		var n := Input.get_joy_name(id)
+		var k: int = seen.get(n, 0) + 1
+		seen[n] = k
+		out.append({"id": id, "name": n, "key": "%s#%d" % [n, k], "label": n if k == 1 else "%s (%d)" % [n, k]})
 	return out
 
 
-func raw_axis(axis: int) -> float:
-	if active_device < 0:
+func device_label(id: int) -> String:
+	for d in connected_devices():
+		if d["id"] == id:
+			return d["label"]
+	return ""
+
+
+func device_key_for(id: int) -> String:
+	for d in connected_devices():
+		if d["id"] == id:
+			return d["key"]
+	return ""
+
+
+func raw_axis(axis: int, device := -2) -> float:
+	var d := active_device if device == -2 else device
+	if d < 0:
 		return 0.0
-	return Input.get_joy_axis(active_device, axis as JoyAxis)
+	return Input.get_joy_axis(d, axis as JoyAxis)
 
 
 func is_button_down(button: int) -> bool:
@@ -89,23 +115,24 @@ func is_button_down(button: int) -> bool:
 	return Input.is_joy_button_pressed(active_device, button as JoyButton)
 
 
-func use_device_named(name: String) -> void:
-	preferred_device_name = name
+func use_device_key(key: String) -> void:
+	device_key = key
 	_pick_device()
 	save_settings()
+	settings_changed.emit()
 
 
 func start_axis_detect() -> void:
-	if active_device < 0:
+	# Watches EVERY device and axis, so it also finds the right device.
+	if Input.get_connected_joypads().is_empty():
 		axis_detected.emit(-1, false)
 		return
 	_detecting = true
 	_detect_time = 0.0
 	_detect_baseline.clear()
-	_detect_peak.clear()
-	for a in MAX_AXES:
-		_detect_baseline.append(raw_axis(a))
-		_detect_peak.append(0.0)
+	for id in Input.get_connected_joypads():
+		for a in MAX_AXES:
+			_detect_baseline["%d:%d" % [id, a]] = raw_axis(a, id)
 
 
 func is_detecting() -> bool:
@@ -124,7 +151,7 @@ func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
 		return
-	preferred_device_name = cfg.get_value("wheel", "device_name", preferred_device_name)
+	device_key = cfg.get_value("wheel", "device_key", device_key)
 	steer_axis = cfg.get_value("wheel", "steer_axis", steer_axis)
 	invert = cfg.get_value("wheel", "invert", invert)
 	wheel_rotation_deg = cfg.get_value("wheel", "rotation_deg", wheel_rotation_deg)
@@ -134,7 +161,7 @@ func load_settings() -> void:
 
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("wheel", "device_name", preferred_device_name)
+	cfg.set_value("wheel", "device_key", device_key)
 	cfg.set_value("wheel", "steer_axis", steer_axis)
 	cfg.set_value("wheel", "invert", invert)
 	cfg.set_value("wheel", "rotation_deg", wheel_rotation_deg)
@@ -155,11 +182,11 @@ func _pick_device() -> void:
 	active_device = -1
 	if pads.is_empty():
 		return
-	# 1. The device the parent chose before.
-	if preferred_device_name != "":
-		for id in pads:
-			if Input.get_joy_name(id) == preferred_device_name:
-				active_device = id
+	# 1. The device chosen before (by setup or by "Find steering axis").
+	if device_key != "":
+		for d in connected_devices():
+			if d["key"] == device_key:
+				active_device = d["id"]
 				return
 	# 2. Anything whose name sounds like a wheel.
 	for id in pads:
@@ -216,21 +243,43 @@ func _update_axis_detect(delta: float) -> void:
 	if not _detecting:
 		return
 	_detect_time += delta
-	for a in MAX_AXES:
-		_detect_peak[a] = maxf(_detect_peak[a], absf(raw_axis(a) - _detect_baseline[a]))
-	var best := -1
+	var best_id := -1
+	var best_axis := -1
 	var best_val := 0.0
-	for a in MAX_AXES:
-		if _detect_peak[a] > best_val:
-			best_val = _detect_peak[a]
-			best = a
-	# Done once one axis has clearly moved (about 90° on a 900° wheel), or after 8 s.
+	var best_delta := 0.0
+	for key: String in _detect_baseline:
+		var parts := key.split(":")
+		var id := int(parts[0])
+		var a := int(parts[1])
+		var d := raw_axis(a, id) - float(_detect_baseline[key])
+		if absf(d) > best_val:
+			best_val = absf(d)
+			best_delta = d
+			best_id = id
+			best_axis = a
+	# Done once one axis has clearly moved (about 90° on a 900° wheel), or after 10 s.
 	if best_val > 0.2:
 		_detecting = false
-		set_setting("steer_axis", best)
+		device_key = device_key_for(best_id)
+		active_device = best_id
+		steer_axis = best_axis
 		# If turning right made the value go down, flip it.
-		set_setting("invert", raw_axis(best) - _detect_baseline[best] < 0.0)
-		axis_detected.emit(best, true)
-	elif _detect_time > 8.0:
+		invert = best_delta < 0.0
+		save_settings()
+		settings_changed.emit()
+		axis_detected.emit(best_axis, true)
+	elif _detect_time > 10.0:
 		_detecting = false
 		axis_detected.emit(-1, false)
+
+
+func _track_activity(delta: float) -> void:
+	for id in Input.get_connected_joypads():
+		var moved := 0.0
+		for a in MAX_AXES:
+			var k := "%d:%d" % [id, a]
+			var v := Input.get_joy_axis(id, a as JoyAxis)
+			moved += absf(v - float(_prev_axes.get(k, v)))
+			_prev_axes[k] = v
+		var level: float = maxf(float(activity.get(id, 0.0)) - delta * 2.0, 0.0)
+		activity[id] = minf(level + moved * 20.0, 1.0)

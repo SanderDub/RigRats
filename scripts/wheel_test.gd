@@ -69,7 +69,7 @@ func _build_panel() -> void:
 	box.add_child(_device_opt)
 
 	_detect_btn = Button.new()
-	_detect_btn.text = "Find steering axis (then turn the wheel RIGHT)"
+	_detect_btn.text = "Find my wheel (then turn it RIGHT)"
 	_detect_btn.pressed.connect(_on_detect_pressed)
 	box.add_child(_detect_btn)
 
@@ -124,9 +124,9 @@ func _sync_panel() -> void:
 	var selected := 0
 	var devices := WheelInput.connected_devices()
 	for i in devices.size():
-		var n: String = devices[i]["name"]
-		_device_opt.add_item(n)
-		if n == WheelInput.preferred_device_name:
+		_device_opt.add_item(devices[i]["label"])
+		_device_opt.set_item_metadata(i + 1, devices[i]["key"])
+		if devices[i]["key"] == WheelInput.device_key:
 			selected = i + 1
 	_device_opt.select(selected)
 	_axis_spin.set_value_no_signal(WheelInput.steer_axis)
@@ -138,7 +138,7 @@ func _sync_panel() -> void:
 
 
 func _on_device_selected(i: int) -> void:
-	WheelInput.use_device_named("" if i == 0 else _device_opt.get_item_text(i))
+	WheelInput.use_device_key("" if i == 0 else str(_device_opt.get_item_metadata(i)))
 
 
 func _on_detect_pressed() -> void:
@@ -148,7 +148,7 @@ func _on_detect_pressed() -> void:
 
 func _on_axis_detected(axis: int, ok: bool) -> void:
 	if ok:
-		_status.text = "Steering axis set to %d." % axis
+		_status.text = "Found it: %s, axis %d." % [WheelInput.device_label(WheelInput.active_device), axis]
 	elif WheelInput.active_device < 0:
 		_status.text = "No wheel connected."
 	else:
@@ -190,9 +190,22 @@ func _draw() -> void:
 	var mode_deg := WheelInput.mode_range_deg()
 
 	# Header
-	var dev := WheelInput.device_name()
+	var dev := WheelInput.device_label(WheelInput.active_device)
 	_text(Vector2(left, 64), "Wheel test", 40, INK)
 	_text(Vector2(left, 100), dev if dev != "" else "No wheel connected (keyboard only)", 20, QUIET)
+
+	# Every connected device; the dot lights up when it moves
+	var lx := left + w - 340.0
+	_text(Vector2(lx, 40), "Devices (dot lights when it moves)", 16, QUIET)
+	var row := 0
+	for d in WheelInput.connected_devices():
+		var id: int = d["id"]
+		var lvl: float = WheelInput.activity.get(id, 0.0)
+		var py := 66.0 + row * 24.0
+		draw_circle(Vector2(lx + 8, py - 5), 7, Color(GREEN, 0.2 + 0.8 * lvl))
+		var c_txt := ACCENT if id == WheelInput.active_device else INK
+		_text(Vector2(lx + 24, py), str(d["label"]) + ("  ← in use" if id == WheelInput.active_device else ""), 16, c_txt)
+		row += 1
 
 	# The wheel, drawn at its real angle
 	var c := Vector2(left + w * 0.5, 330)
