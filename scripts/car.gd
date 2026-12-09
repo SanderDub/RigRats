@@ -21,8 +21,8 @@ const MODES := {
 		"wheel_lock_deg": 12.0,  # front-wheel angle at full steering (90° on the wheel)
 		"auto_steer": 0.0,       # 1 = car follows bends by itself, 0 = you steer every bend
 		"straighten": 0.0,       # per second: car lines up with the road when the wheel is centred
-		"streak_rate": 0.008,    # speed-up per second while you stay on the road (+0.8%/s)
-		"streak_max": 1.5,       # up to 1.5x speed
+		"star_boost": 0.01,      # +1% speed per star collected since the last reset
+		"streak_max": 2.0,       # never more than 2x the base speed
 		"wall": 2.0,             # soft wall distance beyond the kerb
 	},
 	"big": {
@@ -31,8 +31,8 @@ const MODES := {
 		"wheel_lock_deg": 12.0,  # (180° on the wheel)
 		"auto_steer": 0.0,
 		"straighten": 0.0,
-		"streak_rate": 0.012,
-		"streak_max": 1.8,
+		"star_boost": 0.01,
+		"streak_max": 2.0,
 		"wall": 4.0,
 	},
 }
@@ -53,7 +53,8 @@ var heading := 0.0       ## Car's angle relative to the road, radians, + = point
 var target_speed := 0.0
 var braking := false
 var lap := 1
-var streak := 1.0        ## Speed multiplier that grows while you stay off the grass
+var streak := 1.0        ## Speed multiplier from stars collected since the last reset
+var stars_since_reset := 0
 var recovering := 0.0    ## Seconds left gliding back to the middle (0 = driving normally)
 var pickups: Pickups
 var air := 0.0           ## Height above the road (jumps)
@@ -84,6 +85,9 @@ func start_recover() -> void:
 	if recovering <= 0.0:
 		recovering = 2.5
 		WheelInput.recentering = true
+		if stars_since_reset > 0:
+			streak_lost.emit(streak)
+		stars_since_reset = 0   # speed back to the start
 
 
 func launch(up_speed: float) -> void:
@@ -105,13 +109,8 @@ func _physics_process(dt: float) -> void:
 	var sharpest := 0.0
 	for ahead in range(8, 70, 4):
 		sharpest = maxf(sharpest, absf(track.turn_rate(s + ahead)))
-	# --- Speed streak: slowly faster the longer you stay on the road; grass resets it.
-	if on_grass():
-		if streak > 1.05:
-			streak_lost.emit(streak)
-		streak = 1.0
-	elif air <= ground_y + 0.1:
-		streak = minf(streak + float(p.streak_rate) * dt, float(p.streak_max))
+	# --- Speed streak: every star since the last reset adds a little speed.
+	streak = minf(1.0 + stars_since_reset * float(p.star_boost), float(p.streak_max))
 
 	var corner_speed := sqrt(float(p.corner_grip) * streak / maxf(sharpest, 0.0001))
 	target_speed = minf(float(p.top_speed) * streak, corner_speed)

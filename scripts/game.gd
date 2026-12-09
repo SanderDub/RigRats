@@ -68,9 +68,9 @@ func _process(dt: float) -> void:
 	_streak_bar.queue_redraw()
 	cam.fov = lerpf(cam.fov, 84.0 if car.boost_time > 0.0 else 70.0, 1.0 - exp(-dt * 4.0))
 	if _debug_label.visible:
-		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°  ffb %+.2f%s\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
+		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°\nffb %+.2f (%s)%s\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
 			WheelInput.mode, car.speed, car.target_speed, "BRAKE" if car.braking else "",
-			WheelInput.steer, car.x, rad_to_deg(car.heading), WheelInput.ffb.force, "  RECENTER" if WheelInput.recentering else "", track.turn_rate(car.s + 20.0), car.s, track.length]
+			WheelInput.steer, car.x, rad_to_deg(car.heading), WheelInput.ffb.force, WheelInput.ffb.state, "  RECENTER" if WheelInput.recentering else "", track.turn_rate(car.s + 20.0), car.s, track.length]
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -198,7 +198,7 @@ func _build_hud() -> void:
 	_banner.modulate.a = 0.0
 	layer.add_child(_banner)
 
-	# Speed streak bar, bottom centre: fills while you stay on the road.
+	# Speed bar, bottom centre: +1% per star since the last reset.
 	_streak_bar = Control.new()
 	_streak_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_streak_bar.offset_left = -260
@@ -214,7 +214,7 @@ func _build_hud() -> void:
 		var col := Color("#ffd93b").lerp(Color("#ff3a1a"), k)
 		_streak_bar.draw_rect(Rect2(3, 3, (w - 6) * k, h - 6), col)
 		var f := ThemeDB.fallback_font
-		_streak_bar.draw_string(f, Vector2(10, h - 8), "SPEED x%.1f" % car.streak, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE))
+		_streak_bar.draw_string(f, Vector2(10, h - 8), "SPEED +%d%%" % roundi((car.streak - 1.0) * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE))
 	layer.add_child(_streak_bar)
 
 	var hint := Label.new()
@@ -250,6 +250,7 @@ func _show_banner(text: String) -> void:
 
 
 func _on_star(world_pos: Vector3, total: int) -> void:
+	car.stars_since_reset += 1
 	_push_tone(1320.0, 0.08, 0.12, false)
 	_push_tone(1760.0, 0.14, 0.12, false)
 	_sparkle(world_pos)

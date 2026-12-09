@@ -4,21 +4,18 @@ extends Node
 ## driver mode's steering range. Uses the godot-force-feedback add-on
 ## (addons/force_feedback); if that isn't installed, this does nothing.
 ##
-## How the spring behaves:
-## - While the kid keeps turning the wheel further out, the spring eases off
-##   so they aren't fighting it.
-## - As soon as they stop turning further, the spring comes back and returns
-##   the wheel to the middle.
-## - Past full steering (90° Little / 180° Big) a firmer soft lock pushes back.
-## - When the car is put back in the middle, the wheel is returned to centre.
-## Every force is capped, and the cap is low on purpose: kids' wrists.
+## How it behaves:
+## - Always: a soft spring nudges the wheel back toward the middle.
+## - Past full steering (90° Little / 180° Big): a firmer soft lock pushes back.
+## - While the car is put back in the middle after going out of bounds:
+##   a firm spring turns the wheel back to centre.
+## Every force is capped (fractions of the wheel's max torque, then scaled by
+## the strength slider). On an 8 Nm base at strength 0.8: soft ~1.6-1.9 Nm,
+## firm recenter ~3.2 Nm.
 
-## Hard cap per mode, as a fraction of the wheel's maximum torque.
-## On an 8 Nm base: Little 0.2 = 1.6 Nm, Big 0.3 = 2.4 Nm (before the strength slider).
-const MAX_FORCE := {"little": 0.2, "big": 0.3}
+const SOFT_CAP := {"little": 0.25, "big": 0.3}   ## Soft centering spring at full steering
+const FIRM_CAP := 0.5          ## Firm recentering
 const MIN_SPRING := 0.5        ## Spring force just off-centre, as a fraction of the cap (beats wheel friction)
-const SPRING_WHILE_TURNING := 0.25  ## Fraction of the spring left while turning outward
-const TURNING_SPEED := 20.0    ## deg/s outward that counts as "still turning"
 const DEADBAND_DEG := 1.5      ## No spring this close to centre (stops buzzing)
 const LOCK_RAMP_DEG := 8.0     ## Soft lock builds to full over this many degrees
 const DAMPING := 0.0004        ## Per deg/s: calms the return so the wheel doesn't overshoot
@@ -27,12 +24,12 @@ var available := false         ## Add-on installed
 var opened := false            ## Wheel opened for force feedback
 var status := "Force feedback add-on not installed"
 var force := 0.0               ## Last force sent, -1..1 (+ = push right), for the setup screen
+var state := "starting"        ## Why the force is what it is (shown in F3 and wheel setup)
 
 var _ffb: Object
 var _paused := false
 var _prev_angle := 0.0
 var _vel := 0.0
-var _ease := 0.0               ## 0 = full spring, 1 = kid is turning outward
 var _nudge_time := 0.0
 
 
@@ -82,38 +79,53 @@ func _physics_process(dt: float) -> void:
 		_nudge_time -= dt
 		_send(0.12)
 		return
-	if _paused or not WheelInput.ffb_enabled or WheelInput.using_keyboard \
-			or WheelInput.active_device < 0 or WheelInput.is_detecting():
-		_send(0.0)
+	if _paused:
+		_off("paused")
+		return
+	if not WheelInput.ffb_enabled:
+		_off("switched off in wheel setup")
+		return
+	if WheelInput.using_keyboard:
+		_off("keyboard steering")
+		return
+	if WheelInput.active_device < 0:
+		_off("no wheel selected")
+		return
+	if WheelInput.is_detecting():
+		_off("finding wheel")
 		return
 
-	var cap: float = float(MAX_FORCE.get(WheelInput.mode, 0.2)) * WheelInput.ffb_strength
-	var range_deg := WheelInput.mode_range_deg()
+	var strength := WheelInput.ffb_strength
 	var abs_a := absf(a)
 	var off_centre := smoothstep(DEADBAND_DEG, DEADBAND_DEG + 3.0, abs_a)
 
-	# Car is being put back in the middle: firmly return the wheel to centre too.
+	# Car is being put back in the middle: firmly return the wheel to centre.
 	if WheelInput.recentering:
-		_ease = 0.0
-		var r := -signf(a) * cap * minf(abs_a / 10.0, 1.0) * off_centre - _vel * DAMPING
-		_send(clampf(r, -cap, cap))
+		state = "firm recenter"
+		var firm := FIRM_CAP * strength
+		var r := -signf(a) * firm * minf(abs_a / 10.0, 1.0) * off_centre - _vel * DAMPING
+		_send(clampf(r, -firm, firm))
 		return
 
-	# Turning further out = angle growing away from centre. Ease off while that happens.
-	var outward := signf(a) * _vel
-	var turning_out := outward > TURNING_SPEED and abs_a > 2.0
-	_ease = move_toward(_ease, 1.0 if turning_out else 0.0, dt * (12.0 if turning_out else 6.0))
-
+	# Always: soft spring toward the middle, stronger the further you turn.
+	state = "soft spring"
+	var cap: float = float(SOFT_CAP.get(WheelInput.mode, 0.25)) * strength
+	var range_deg := WheelInput.mode_range_deg()
 	var n := clampf(abs_a / range_deg, 0.0, 1.0)
-	var mag := lerpf(MIN_SPRING, 1.0, n) * off_centre * lerpf(1.0, SPRING_WHILE_TURNING, _ease)
-	var f := -signf(a) * mag * cap - _vel * DAMPING
+	var f := -signf(a) * lerpf(MIN_SPRING, 1.0, n) * cap * off_centre - _vel * DAMPING
 	var over := abs_a - range_deg
 	if over > 0.0:
-		# Soft lock: firm push back toward full steering, up to 1.5x the cap.
+		# Soft lock past full steering: push back harder, up to 1.5x the cap.
+		state = "soft lock"
 		f -= signf(a) * minf(over / LOCK_RAMP_DEG, 1.0) * cap * 0.5
 		_send(clampf(f, -cap * 1.5, cap * 1.5))
 		return
 	_send(clampf(f, -cap, cap))
+
+
+func _off(why: String) -> void:
+	state = why
+	_send(0.0)
 
 
 func _send(f: float) -> void:

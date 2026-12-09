@@ -66,7 +66,7 @@ func _input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if WheelInput.ffb != null:
-		_ffb_status.text = "%s · strength %d%% · force now %+.2f" % [WheelInput.ffb.status, roundi(WheelInput.ffb_strength * 100.0), WheelInput.ffb.force]
+		_ffb_status.text = "%s · strength %d%% · force now %+.2f (%s)" % [WheelInput.ffb.status, roundi(WheelInput.ffb_strength * 100.0), WheelInput.ffb.force, WheelInput.ffb.state]
 	_honk_flash = maxf(0.0, _honk_flash - delta * 3.0)
 	queue_redraw()
 
