@@ -282,7 +282,7 @@ func _track_activity(delta: float) -> void:
 	for id in Input.get_connected_joypads():
 		var moved := 0.0
 		for a in MAX_AXES:
-			var k := "%d:%d" % [id, a]
+			var k: String = "%d:%d" % [id, a]
 			var v := Input.get_joy_axis(id, a as JoyAxis)
 			moved += absf(v - float(_prev_axes.get(k, v)))
 			_prev_axes[k] = v
@@ -301,7 +301,7 @@ func apply_generic_mapping(id: int) -> String:
 	if id < 0:
 		return ""
 	var guid := Input.get_joy_guid(id)
-	var m := "%s,%s,a:b0,b:b1,x:b2,y:b3,back:b6,start:b7,leftshoulder:b4,rightshoulder:b5,leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:a4,righttrigger:a5,platform:Windows" % [guid, Input.get_joy_name(id).replace(",", " ")]
+	var m: String = "%s,%s,a:b0,b:b1,x:b2,y:b3,back:b6,start:b7,leftshoulder:b4,rightshoulder:b5,leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:a4,righttrigger:a5,platform:Windows" % [guid, Input.get_joy_name(id).replace(",", " ")]
 	custom_mappings = custom_mappings.filter(func(x): return not str(x).begins_with(guid + ","))
 	custom_mappings.append(m)
 	Input.add_joy_mapping(m, true)

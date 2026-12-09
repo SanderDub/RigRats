@@ -135,7 +135,7 @@ func _build_panel() -> void:
 	var map_btn := Button.new()
 	map_btn.text = "Try fix: generic mapping for this device"
 	map_btn.pressed.connect(func() -> void:
-		var m := WheelInput.apply_generic_mapping(WheelInput.active_device)
+		var m: String = WheelInput.apply_generic_mapping(WheelInput.active_device)
 		_status.text = "Mapping added. Turn the wheel and watch the event log." if m != "" else "Pick a device first.")
 	box.add_child(map_btn)
 

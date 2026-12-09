@@ -176,9 +176,9 @@ func _on_bump() -> void:
 
 func _build_audio() -> void:
 	_engine = _make_player(0.1)
-	_engine_pb = _engine.get_stream_playback()
+	_engine_pb = _engine.get_stream_playback() as AudioStreamGeneratorPlayback
 	_sfx = _make_player(1.0)
-	_sfx_pb = _sfx.get_stream_playback()
+	_sfx_pb = _sfx.get_stream_playback() as AudioStreamGeneratorPlayback
 
 
 func _make_player(buffer: float) -> AudioStreamPlayer:
