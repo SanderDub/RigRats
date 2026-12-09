@@ -29,13 +29,17 @@ var invert := false
 var wheel_rotation_deg := 900.0     ## Lock-to-lock rotation set in the wheel's own software (FanaLab)
 var deadzone_deg := 1.0             ## Ignore tiny movements around centre
 var mode := "little"                ## "little" or "big"
-var custom_mappings: Array = []     ## SDL mapping strings we added for devices Godot couldn't read
+var custom_mappings: Array = []
+var ffb_enabled := true             ## Centering spring + soft lock (needs the force feedback add-on)
+var ffb_strength := 0.6             ## 0..1 of the per-mode safety cap
+var ffb_invert := false             ## Flip if the spring pushes the wrong way     ## SDL mapping strings we added for devices Godot couldn't read
 
 # --- Live state (read these from gameplay) ----------------------------------
 var active_device := -1             ## Godot joypad id in use, -1 = none (keyboard only)
 var wheel_angle_deg := 0.0          ## Physical wheel angle from centre, + = right
 var steer := 0.0                    ## Final steering value, -1 (full left) .. 1 (full right)
 var using_keyboard := false
+var ffb: WheelFFB                   ## Force feedback driver (child node)
 
 var _key_steer := 0.0
 var _prev_buttons: Dictionary = {}
@@ -56,6 +60,8 @@ func _ready() -> void:
 		Input.add_joy_mapping(str(m), true)
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	_pick_device()
+	ffb = WheelFFB.new()
+	add_child(ffb)
 
 
 func _process(delta: float) -> void:
@@ -161,6 +167,9 @@ func load_settings() -> void:
 	deadzone_deg = cfg.get_value("wheel", "deadzone_deg", deadzone_deg)
 	mode = cfg.get_value("game", "mode", mode)
 	custom_mappings = cfg.get_value("wheel", "custom_mappings", custom_mappings)
+	ffb_enabled = cfg.get_value("ffb", "enabled", ffb_enabled)
+	ffb_strength = cfg.get_value("ffb", "strength", ffb_strength)
+	ffb_invert = cfg.get_value("ffb", "invert", ffb_invert)
 
 
 func save_settings() -> void:
@@ -172,6 +181,9 @@ func save_settings() -> void:
 	cfg.set_value("wheel", "deadzone_deg", deadzone_deg)
 	cfg.set_value("game", "mode", mode)
 	cfg.set_value("wheel", "custom_mappings", custom_mappings)
+	cfg.set_value("ffb", "enabled", ffb_enabled)
+	cfg.set_value("ffb", "strength", ffb_strength)
+	cfg.set_value("ffb", "invert", ffb_invert)
 	cfg.save(SETTINGS_PATH)
 
 

@@ -24,6 +24,10 @@ var _rot_spin: SpinBox
 var _mode_opt: OptionButton
 var _detect_btn: Button
 var _status: Label
+var _ffb_status: Label
+var _ffb_chk: CheckBox
+var _ffb_inv: CheckBox
+var _ffb_slider: HSlider
 var _honk_flash := 0.0
 var _honk_player: AudioStreamPlayer
 var _font: Font
@@ -61,6 +65,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if WheelInput.ffb != null:
+		_ffb_status.text = "%s · strength %d%% · force now %+.2f" % [WheelInput.ffb.status, roundi(WheelInput.ffb_strength * 100.0), WheelInput.ffb.force]
 	_honk_flash = maxf(0.0, _honk_flash - delta * 3.0)
 	queue_redraw()
 
@@ -127,6 +133,35 @@ func _build_panel() -> void:
 	_mode_opt.item_selected.connect(func(i: int) -> void: WheelInput.set_setting("mode", "little" if i == 0 else "big"))
 	box.add_child(_mode_opt)
 
+	box.add_child(_label("Force feedback (centering spring + soft lock)", 18, QUIET))
+	_ffb_status = _label("", 14, QUIET)
+	_ffb_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ffb_status.custom_minimum_size = Vector2(PANEL_W - 48, 0)
+	box.add_child(_ffb_status)
+	var ffb_row := HBoxContainer.new()
+	_ffb_chk = CheckBox.new()
+	_ffb_chk.text = "On"
+	_ffb_chk.toggled.connect(func(on: bool) -> void: WheelInput.set_setting("ffb_enabled", on))
+	ffb_row.add_child(_ffb_chk)
+	_ffb_inv = CheckBox.new()
+	_ffb_inv.text = "Invert"
+	_ffb_inv.toggled.connect(func(on: bool) -> void: WheelInput.set_setting("ffb_invert", on))
+	ffb_row.add_child(_ffb_inv)
+	var nudge := Button.new()
+	nudge.text = "Test: push right"
+	nudge.pressed.connect(func() -> void:
+		WheelInput.ffb.nudge_test()
+		_status.text = "The wheel should turn a little to the RIGHT. If it went left, tick Invert.")
+	ffb_row.add_child(nudge)
+	box.add_child(ffb_row)
+	_ffb_slider = HSlider.new()
+	_ffb_slider.min_value = 0.0
+	_ffb_slider.max_value = 1.0
+	_ffb_slider.step = 0.05
+	_ffb_slider.custom_minimum_size = Vector2(0, 28)
+	_ffb_slider.value_changed.connect(func(v: float) -> void: WheelInput.set_setting("ffb_strength", v))
+	box.add_child(_ffb_slider)
+
 	_status = _label("", 16, ACCENT)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(PANEL_W - 48, 0)
@@ -173,6 +208,9 @@ func _sync_panel() -> void:
 	_invert_chk.set_pressed_no_signal(WheelInput.invert)
 	_rot_spin.set_value_no_signal(WheelInput.wheel_rotation_deg)
 	_mode_opt.select(0 if WheelInput.mode == "little" else 1)
+	_ffb_chk.set_pressed_no_signal(WheelInput.ffb_enabled)
+	_ffb_inv.set_pressed_no_signal(WheelInput.ffb_invert)
+	_ffb_slider.set_value_no_signal(WheelInput.ffb_strength)
 	if devices.is_empty():
 		_status.text = "No wheel found. Check it's on and plugged in; keyboard works meanwhile."
 

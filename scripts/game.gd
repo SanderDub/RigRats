@@ -95,8 +95,8 @@ func _unhandled_input(event: InputEvent) -> void:
 # --- Camera ----------------------------------------------------------------
 
 func _camera_target() -> Transform3D:
-	var f := track.frame(car.s)
-	var fwd := -f.basis.z
+	# Sit behind the car's own nose (not the road), so the view turns as you steer.
+	var fwd := -car.global_basis.z
 	var car_pos := car.global_position
 	var eye := car_pos - fwd * 8.5 + Vector3.UP * 3.6
 	var look := car_pos + fwd * 8.0 + Vector3.UP * 1.0
