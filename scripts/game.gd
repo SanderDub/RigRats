@@ -1,5 +1,5 @@
 extends Node3D
-## M1 drive-feel test: one loop, one car, chase camera, engine and honk sounds.
+## The game: one loop, one car, stars / boosts / ramps, chase camera, sounds.
 ##
 ## Keys for grown-ups: F1 wheel setup · 1 / 2 Little or Big driver ·
 ## F3 tuning overlay · R reset car · Esc quit.
@@ -7,9 +7,13 @@ extends Node3D
 var track: Track
 var car: Car
 var cam: Camera3D
+var pickups: Pickups
 
 var _lap_label: Label
 var _debug_label: Label
+var _star_label: Label
+var _banner: Label
+var _sparkle_mesh: QuadMesh
 var _engine: AudioStreamPlayer
 var _engine_pb: AudioStreamGeneratorPlayback
 var _sfx: AudioStreamPlayer
@@ -31,6 +35,15 @@ func _ready() -> void:
 	add_child(car)
 	car.lap_completed.connect(_on_lap)
 	car.bumped.connect(_on_bump)
+	car.landed.connect(_on_land)
+
+	pickups = Pickups.new()
+	add_child(pickups)
+	pickups.build(track)
+	car.pickups = pickups
+	pickups.star_collected.connect(_on_star)
+	pickups.boost_hit.connect(_on_boost)
+	pickups.ramp_launched.connect(_on_ramp)
 
 	cam = Camera3D.new()
 	cam.fov = 70.0
@@ -49,6 +62,8 @@ func _process(dt: float) -> void:
 	_feed_engine()
 	_bump_cooldown -= dt
 	_lap_label.text = "Lap %d" % car.lap
+	_star_label.text = str(pickups.stars_total)
+	cam.fov = lerpf(cam.fov, 84.0 if car.boost_time > 0.0 else 70.0, 1.0 - exp(-dt * 4.0))
 	if _debug_label.visible:
 		_debug_label.text = "mode %s\nspeed %.1f m/s  target %.1f  %s\nsteer %+.2f  x %+.2f m  heading %+.0f°\nturn ahead %.4f rad/m\ns %.0f / %.0f m" % [
 			WheelInput.mode, car.speed, car.target_speed, "BRAKE" if car.braking else "",
@@ -147,6 +162,40 @@ func _build_hud() -> void:
 	_debug_label.visible = false
 	layer.add_child(_debug_label)
 
+	# Star counter, top left: a drawn star (no font glyph needed) + big number.
+	var icon := Control.new()
+	icon.position = Vector2(28, 22)
+	icon.custom_minimum_size = Vector2(72, 72)
+	icon.draw.connect(func() -> void:
+		var pts := PackedVector2Array()
+		for i in 10:
+			var a := -PI / 2.0 + i * PI / 5.0
+			var r := 34.0 if i % 2 == 0 else 15.0
+			pts.append(Vector2(36, 38) + Vector2(cos(a), sin(a)) * r)
+		icon.draw_colored_polygon(pts, Color("#ffd93b"))
+		pts.append(pts[0])
+		icon.draw_polyline(pts, Color("#c2410c"), 4.0, true))
+	layer.add_child(icon)
+	_star_label = Label.new()
+	_star_label.position = Vector2(108, 18)
+	_star_label.add_theme_font_size_override("font_size", 64)
+	_star_label.add_theme_color_override("font_color", Color.WHITE)
+	_star_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	_star_label.add_theme_constant_override("outline_size", 14)
+	layer.add_child(_star_label)
+
+	# Big celebration text in the middle of the screen.
+	_banner = Label.new()
+	_banner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner.add_theme_font_size_override("font_size", 120)
+	_banner.add_theme_color_override("font_color", Color("#ffd93b"))
+	_banner.add_theme_color_override("font_outline_color", Color("#c2410c"))
+	_banner.add_theme_constant_override("outline_size", 28)
+	_banner.modulate.a = 0.0
+	layer.add_child(_banner)
+
 	var hint := Label.new()
 	hint.text = "F1 wheel setup · 1/2 Little/Big driver · F3 tuning · R reset · Esc quit"
 	hint.add_theme_font_size_override("font_size", 16)
@@ -157,12 +206,84 @@ func _build_hud() -> void:
 	layer.add_child(hint)
 
 
-func _on_lap(lap: int) -> void:
+func _on_lap(_lap: int) -> void:
+	pickups.reset_lap()
+	_show_banner("Lap %d!" % car.lap)
 	_beep_seq([523.0, 659.0, 784.0, 1046.0])
 	var t := create_tween()
 	_lap_label.pivot_offset = _lap_label.size / 2.0
 	t.tween_property(_lap_label, "scale", Vector2(1.5, 1.5), 0.15)
 	t.tween_property(_lap_label, "scale", Vector2.ONE, 0.3)
+
+
+func _show_banner(text: String) -> void:
+	_banner.text = text
+	_banner.pivot_offset = _banner.size / 2.0
+	_banner.scale = Vector2(0.6, 0.6)
+	var t := create_tween()
+	t.set_parallel(true)
+	t.tween_property(_banner, "modulate:a", 1.0, 0.15)
+	t.tween_property(_banner, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.chain().tween_interval(0.8)
+	t.chain().tween_property(_banner, "modulate:a", 0.0, 0.3)
+
+
+func _on_star(world_pos: Vector3, total: int) -> void:
+	_push_tone(1320.0, 0.08, 0.12, false)
+	_push_tone(1760.0, 0.14, 0.12, false)
+	_sparkle(world_pos)
+	var t := create_tween()
+	_star_label.pivot_offset = _star_label.size / 2.0
+	t.tween_property(_star_label, "scale", Vector2(1.3, 1.3), 0.06)
+	t.tween_property(_star_label, "scale", Vector2.ONE, 0.15)
+	if total % 25 == 0:
+		_show_banner("%d stars!" % total)
+		_beep_seq([784.0, 988.0, 1175.0, 1568.0])
+
+
+func _on_boost() -> void:
+	_push_tone(220.0, 0.6, 0.08, true, 0.0, 900.0)
+	_show_banner("Zoom!")
+
+
+func _on_ramp() -> void:
+	_push_tone(300.0, 0.35, 0.15, false, 0.0, 500.0)
+
+
+func _on_land() -> void:
+	_push_tone(70.0, 0.18, 0.3, false)
+
+
+func _sparkle(at: Vector3) -> void:
+	if _sparkle_mesh == null:
+		_sparkle_mesh = QuadMesh.new()
+		_sparkle_mesh.size = Vector2(0.35, 0.35)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.albedo_color = Color("#ffe066")
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.vertex_color_use_as_albedo = true
+		_sparkle_mesh.material = m
+	var p := CPUParticles3D.new()
+	p.mesh = _sparkle_mesh
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.amount = 18
+	p.lifetime = 0.7
+	p.direction = Vector3.UP
+	p.spread = 180.0
+	p.initial_velocity_min = 3.0
+	p.initial_velocity_max = 6.0
+	p.gravity = Vector3(0, -6, 0)
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 0.7, 1))
+	fade.set_color(1, Color(1, 0.8, 0.2, 0))
+	p.color_ramp = fade
+	add_child(p)
+	p.global_position = at
+	p.emitting = true
+	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
 
 
 func _on_bump() -> void:
@@ -209,18 +330,23 @@ func _honk() -> void:
 	_push_tone(370.0, 0.3, 0.06, true, 466.0)
 
 
-func _push_tone(freq: float, dur: float, vol: float, square: bool, freq2 := 0.0) -> void:
+## Queue a short synthesised sound. `slide` bends the pitch up/down over its length.
+func _push_tone(freq: float, dur: float, vol: float, square: bool, freq2 := 0.0, slide := 0.0) -> void:
 	if _sfx_pb == null:
 		return
 	var frames := mini(int(RATE * dur), _sfx_pb.get_frames_available())
+	var ph := 0.0
+	var ph2 := 0.0
 	for i in frames:
 		var t := i / RATE
 		var env := 1.0 - t / dur
-		var v := sin(TAU * freq * t)
+		ph = fmod(ph + (freq + slide * t / dur) / RATE, 1.0)
+		var v := sin(TAU * ph)
 		if square:
 			v = signf(v)
 		if freq2 > 0.0:
-			v += signf(sin(TAU * freq2 * t))
+			ph2 = fmod(ph2 + freq2 / RATE, 1.0)
+			v += signf(sin(TAU * ph2))
 		v *= vol * env
 		_sfx_pb.push_frame(Vector2(v, v))
 

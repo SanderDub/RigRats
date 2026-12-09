@@ -6,6 +6,7 @@ extends Node3D
 
 signal lap_completed(lap: int)
 signal bumped
+signal landed
 
 ## Per driver mode. All numbers are the tuning knobs for "drive feel".
 ##
@@ -31,6 +32,8 @@ const MODES := {
 	},
 }
 const WHEELBASE := 2.6
+const GRAVITY := 16.0
+const BOOST_FACTOR := 1.45
 const MAX_HEADING := 1.0472   ## 60°, so the car can never face backwards
 const ACCEL := 4.0
 const BRAKE := 8.0
@@ -45,12 +48,20 @@ var heading := 0.0       ## Car's angle relative to the road, radians, + = point
 var target_speed := 0.0
 var braking := false
 var lap := 1
+var pickups: Pickups
+var air := 0.0           ## Height above the road (jumps)
+var vy := 0.0            ## Vertical speed while jumping
+var ground_y := 0.0      ## Road surface height under the car (ramps raise it)
+var on_ramp := false
+var boost_time := 0.0
 var color := Color("#e63946")
 
 var _body: Node3D
 var _wheels: Array[Node3D] = []
 var _front_pivots: Array[Node3D] = []
 var _brake_mat: StandardMaterial3D
+var _flames: Array[CPUParticles3D] = []
+var _squash := 0.0
 
 
 func _ready() -> void:
@@ -61,6 +72,10 @@ func params() -> Dictionary:
 	return MODES.get(WheelInput.mode, MODES["little"])
 
 
+func launch(up_speed: float) -> void:
+	vy = up_speed
+
+
 func on_grass() -> bool:
 	return absf(x) > Track.ROAD_HALF
 
@@ -69,6 +84,8 @@ func _physics_process(dt: float) -> void:
 	if track == null:
 		return
 	var p := params()
+	if pickups != null:
+		pickups.update(self)
 
 	# --- Automatic throttle and brake: look ahead for the sharpest bend.
 	var sharpest := 0.0
@@ -78,12 +95,32 @@ func _physics_process(dt: float) -> void:
 	target_speed = minf(float(p.top_speed), corner_speed)
 	if on_grass():
 		target_speed *= GRASS_SLOWDOWN
+	if boost_time > 0.0:
+		boost_time -= dt
+		target_speed = maxf(target_speed, minf(float(p.top_speed) * BOOST_FACTOR, corner_speed * 1.35))
 	braking = speed > target_speed + 0.5
-	speed = move_toward(speed, target_speed, (BRAKE if braking else ACCEL) * dt)
+	var accel := ACCEL * (2.5 if boost_time > 0.0 else 1.0)
+	speed = move_toward(speed, target_speed, (BRAKE if braking else accel) * dt)
+
+	# --- Jumps: ramps raise ground_y; launch() sends the car up.
+	if air > ground_y or vy > 0.0:
+		vy -= GRAVITY * dt
+		air += vy * dt
+		if air <= ground_y:
+			if vy < -4.0:
+				landed.emit()
+				_squash = 1.0
+			air = ground_y
+			vy = 0.0
+	else:
+		air = ground_y
+		vy = 0.0
 
 	# --- Steering: a simple bicycle model relative to the road.
 	var steer_angle := WheelInput.steer * deg_to_rad(float(p.wheel_lock_deg))
 	var turn := speed * tan(steer_angle) / WHEELBASE          # rad/s, + = turning right
+	if air > ground_y + 0.3:
+		turn *= 0.3   # less grip in the air
 	# The road bending left makes the car point right relative to it, unless auto-steer follows the bend.
 	turn += speed * track.turn_rate(s) * (1.0 - float(p.auto_steer))
 	heading += turn * dt
@@ -112,7 +149,12 @@ func _physics_process(dt: float) -> void:
 func _place(dt: float) -> void:
 	var f := track.frame(s)
 	var yaw := -heading
-	global_transform = Transform3D(f.basis * Basis(Vector3.UP, yaw), f.origin + f.basis.x * x)
+	global_transform = Transform3D(f.basis * Basis(Vector3.UP, yaw), f.origin + f.basis.x * x + f.basis.y * air)
+	_body.rotation.x = lerpf(_body.rotation.x, clampf(vy * 0.03, -0.25, 0.25), dt * 6.0)
+	_squash = maxf(0.0, _squash - dt * 4.0)
+	_body.scale = Vector3(1.0 + 0.12 * _squash, 1.0 - 0.2 * _squash, 1.0 + 0.12 * _squash)
+	for fl in _flames:
+		fl.emitting = boost_time > 0.0
 	_body.rotation.z = lerpf(_body.rotation.z, clampf(-WheelInput.steer * speed * 0.006, -0.08, 0.08), dt * 5.0)
 	for w in _wheels:
 		w.rotation.x -= speed * dt / 0.38
@@ -142,6 +184,35 @@ func _build_model() -> void:
 	_brake_mat.emission = Color("#ff2a2a")
 	for side in [-0.7, 0.7]:
 		_box(_body, Vector3(0.4, 0.2, 0.05), Vector3(side, 0.85, 2.01), _brake_mat)
+
+	var flame_mesh := SphereMesh.new()
+	flame_mesh.radius = 0.2
+	flame_mesh.height = 0.4
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flame_mat.albedo_color = Color("#ffb020")
+	flame_mat.vertex_color_use_as_albedo = true
+	flame_mesh.material = flame_mat
+	var fire := Gradient.new()
+	fire.set_color(0, Color("#fff3a8"))
+	fire.set_color(1, Color("#ff3a1a"))
+	for side in [-0.5, 0.5]:
+		var fl := CPUParticles3D.new()
+		fl.mesh = flame_mesh
+		fl.amount = 30
+		fl.lifetime = 0.3
+		fl.emitting = false
+		fl.direction = Vector3(0, 0, 1)
+		fl.spread = 12.0
+		fl.gravity = Vector3.ZERO
+		fl.initial_velocity_min = 5.0
+		fl.initial_velocity_max = 8.0
+		fl.scale_amount_min = 0.6
+		fl.scale_amount_max = 1.3
+		fl.color_ramp = fire
+		fl.position = Vector3(side, 0.5, 2.1)
+		_body.add_child(fl)
+		_flames.append(fl)
 
 	var tyre := CylinderMesh.new()
 	tyre.top_radius = 0.38
